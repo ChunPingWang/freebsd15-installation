@@ -1,535 +1,493 @@
-# FreeBSD VM session notes
+# FreeBSD `mylab` 作業筆記
 
-Target host: `mybsd` at `172.16.242.134` (FreeBSD 15.0-RELEASE-p8, VMware VM).
-Login user: `rexwang`. Same password is used for `rexwang` login, `su`, and
-`sudo` on this host — set it in `$PW` before running the commands below
-(don't commit the value):
+目標主機：`mylab`，IP 為 `10.0.0.4`（FreeBSD 15.0-RELEASE，實體筆記型電腦）。
+登入帳號：`rexwang`。登入、`su`、`sudo` 共用同一組密碼。
+請在執行下列指令前先設到 `$PW`（請勿將密碼寫入版控）：
 
 ```sh
-read -rs PW && export PW   # type the password, then Enter
+read -rs PW && export PW   # 輸入密碼後按 Enter
 ```
 
-## Current bootstrap state
+## 硬體規格
 
-- `rexwang` is in `wheel` (groups: `0(wheel),1001(rexwang)`).
-- `%wheel ALL=(ALL:ALL) ALL` is enabled via `/usr/local/etc/sudoers.d/wheel`
-  (mode 0440, root:wheel). `visudo -c` parses clean.
-- `zsh 5.9_5` is installed at `/usr/local/bin/zsh`. `/etc/shells` already lists
-  it (and `/usr/local/bin/rzsh`).
-- `rexwang`'s login shell is `/usr/local/bin/zsh` (`getent passwd rexwang`).
-- Direct `root@` SSH login remains **disabled** — escalate via `sudo`.
-- Xorg + XFCE + LightDM are installed; `dbus`, `moused`, `vmware-guestd`,
-  `lightdm` are all enabled at boot. The greeter runs on **vt9**.
-- Java toolchain: `openjdk21` 21.0.10, `maven` 3.8.9, `gradle` 9.3.1
-  (selector via `javavmwrapper`).
-- Zsh theme: **Powerlevel10k** at `~/powerlevel10k`, sourced from
-  `~/.zshrc`, configured via `~/.p10k.zsh` (rainbow preset). MesloLGS NF
-  installed system-wide at `/usr/local/share/fonts/MesloLGS-NF/`.
-- C/C++ toolchain: base clang 19.1.7 (as `cc`/`c++`) plus `gcc15` 15.2.0
-  from pkg (`gcc15`, `g++15` at `/usr/local/bin`, runtime libs at
-  `/usr/local/lib/gcc15/`).
+| 元件 | 詳細 |
+|------|------|
+| CPU | Intel Core i7-8550U @ 1.80 GHz（8 個邏輯核心）|
+| 記憶體 | 約 32 GiB |
+| 磁碟 | ZFS `zroot`，約 456 GiB |
+| GPU | Intel UHD Graphics 620（主要）+ NVIDIA GeForce MX150 |
+| 無線網卡 | Intel Wireless 8265/8275（`iwm0` → `wlan0`）|
+| 有線網卡 | Intel Gigabit Ethernet（`em0`，`10.0.0.4/24`）|
 
-So the simple operational pattern from here on is just `sshpass + sudo -S`.
-No `su`, no `pexpect` needed unless something resets the wheel/sudoers state.
+> **非 VMware 虛擬機** — 實體裸機，因此**不使用** VMware 驅動
+> （`xf86-video-vmware`、`open-vm-tools`）。GPU 驅動為 `i915kms`（Intel DRM）。
 
-## SSH connection (non-interactive, via sshpass)
+---
 
-`sshd` advertises `keyboard-interactive` only — do **not** force
-`PreferredAuthentications=password` or you get `Permission denied`.
+## 環境啟用狀態
+
+- `rexwang` 已加入 `wheel` 群組（`groups: 0(wheel),1001(rexwang),44(video)`）。
+- `%wheel ALL=(ALL:ALL) ALL` 已透過 `/usr/local/etc/sudoers.d/wheel` 啟用
+  （權限 0440，擁有者 root:wheel）。`visudo -c` 驗證通過。
+- 直接以 `root@` 走 SSH 登入已**停用**——權限提升請改走 `sudo`。
+- 登入 shell：`/usr/local/bin/zsh`（`zsh 5.9_5`）。
+- Zsh 主題：**Powerlevel10k**，安裝於 `~/powerlevel10k`，設定檔為 `~/.p10k.zsh`。
+- X 視窗系統：**Xorg 1.21** + **XFCE 4** + **LightDM**（greeter 顯示在 VT9）。
+- 有線網路：`em0` → `10.0.0.4/24`，DHCP。
+- 無線網路：`wlan0` → `milkway`（WPA2-PSK，5 GHz）→ `10.0.0.10/24`，DHCP。
+
+---
+
+## SSH 連線（透過 sshpass，不需互動）
+
+此主機的 `sshd` 只通告 `keyboard-interactive` 認證方式；**請勿**強制設定
+`PreferredAuthentications=password`，否則會直接被拒（`Permission denied`）。
 
 ```sh
 sshpass -p "$PW" ssh \
     -o StrictHostKeyChecking=no \
     -o UserKnownHostsFile=/dev/null \
-    rexwang@172.16.242.134 '<remote command>'
+    rexwang@10.0.0.4 '<遠端指令>'
 ```
 
-If you ever need pexpect again, the SSH password prompt is
-`Password for rexwang@mybsd:` — match it with `[Pp]assword[^:]*:` (text
-between `Password` and the trailing `:`).
+SSH 密碼提示為 `Password for rexwang@mylab:`，若使用 `pexpect` 驅動，
+請以 `[Pp]assword[^:]*:` 比對。
 
-## Running privileged commands
+---
 
-```sh
-# One-shot privileged command (outer "..." so $PW expands locally;
-# the literal password ends up in the remote stdin, never on a remote argv)
-sshpass -p "$PW" ssh ... rexwang@172.16.242.134 \
-    "echo \"$PW\" | sudo -S -p '' pkg install -y <package>"
+## sudo / visudo
 
-# Quick sanity check
-sshpass -p "$PW" ssh ... rexwang@172.16.242.134 \
-    "echo \"$PW\" | sudo -S -p '' id"
-# -> uid=0(root) gid=0(wheel) groups=0(wheel),5(operator)
-```
+### sudo 的設定方式
 
-### How sudo is configured on this box
-
-`/usr/local/etc/sudoers.d/wheel` contains exactly one rule:
+`/usr/local/etc/sudoers.d/wheel` 內僅有一條規則：
 
 ```
 %wheel ALL=(ALL:ALL) ALL
 ```
 
-Read as: members of group `wheel` may, from any host (`ALL`), run any
-command (`ALL`), as any target user (`ALL`) and any target group (`ALL`),
-**after authenticating with their own password**. `rexwang` is in `wheel`,
-so the rule applies. Root's password is irrelevant to sudo — it always
-asks for *your* password (i.e. `$PW` in our setup).
+屬於 `wheel` 群組的成員，可從任意主機以任意使用者身分執行任意指令，
+但**必須先用自己的密碼通過驗證**。sudo 從不要求 root 密碼。
+驗證狀態預設快取 5 分鐘（以 terminal 為單位）。
 
-Sudo caches that authentication for 5 minutes per terminal by default,
-so chained `sudo` calls in the same shell don't keep prompting.
-
-### Common usage patterns
+### 常見使用模式
 
 ```sh
-# Interactive — what you'll use 99% of the time on the console.
-sudo pkg install -y <package>      # prompts for your password
+# 互動式（console / 附 TTY 的 SSH）
+sudo pkg install -y <套件>
 
-# Read password from stdin (scripts / non-interactive over SSH).
-echo "$PW" | sudo -S -p '' <command>
+# 非互動式——密碼透過 stdin 傳入
+echo "$PW" | sudo -S -p '' <指令>
 
-# Several privileged steps in one credential check (avoids re-prompts and
-# lets you put a multi-line script in one place).
-sudo sh -c '
+# 一次驗證、連續多個特權步驟
+echo "$PW" | sudo -S -p '' sh -c '
     sysrc some_enable=YES
     service some start
 '
 
-# Open an interactive root shell (keeps your $HOME and env mostly intact).
-sudo -i        # full login shell as root (cd to /root, fresh env)
-sudo -s        # shell as root in current dir, partial env preserved
+# 取得 root shell
+sudo -i   # 完整 login shell（切到 /root，環境重整）
+sudo -s   # 在當前目錄開 shell，保留部分環境
 
-# Run a single command as a different non-root user.
-sudo -u rexwang whoami    # -> rexwang
+# 以特定非 root 使用者執行
+sudo -u rexwang whoami
 
-# Re-run the previous command with sudo prepended (handy after a
-# permission-denied failure).
-!!  →  sudo !!
+# 把上一個失敗的指令加上 sudo 重跑
+sudo !!
 
-# Preserve your current environment (PATH, EDITOR, etc.) — useful when
-# pip/cargo/etc. complain about a missing var under sudo.
-sudo -E <command>
+# 保留環境變數
+sudo -E <指令>
 ```
 
-### Useful flags
+### 常用 flag
 
-| Flag | What it does |
-|---|---|
-| `-l` | List what *you* are allowed to run via sudo. |
-| `-v` | Refresh the credential cache without running a command. |
-| `-k` | Forget the cached credential (force re-prompt next time). |
-| `-n` | Non-interactive; fail immediately if a password is needed. |
-| `-S` | Read password from stdin (paired with `-p ''` to silence prompt). |
-| `-E` | Preserve environment variables. |
-| `-i` / `-s` | Login shell / non-login shell as the target user. |
-| `-u <user>` | Run as a non-root user (default target is root). |
+| Flag | 用途 |
+|------|------|
+| `-l` | 列出自己可透過 sudo 執行的權限 |
+| `-v` | 重新整理驗證快取（不執行任何指令）|
+| `-k` | 清除快取的驗證狀態（強迫下次重輸密碼）|
+| `-n` | 非互動模式；若需要密碼就直接失敗 |
+| `-S` | 從 stdin 讀密碼（搭配 `-p ''` 隱藏提示）|
+| `-E` | 保留環境變數 |
+| `-i` / `-s` | 以目標使用者開 login / 非 login shell |
+| `-u <user>` | 以非 root 使用者身分執行（預設目標是 root）|
 
-### Editing sudoers safely
+### 安全地編輯 sudoers
 
-Never edit `/usr/local/etc/sudoers` or files in `sudoers.d/` directly —
-a syntax error locks everyone out of sudo. Use `visudo`, which validates
-on save:
+千萬不要直接編輯 `/usr/local/etc/sudoers` 或 `sudoers.d/` 內的檔案——
+語法錯誤會把所有人鎖在 sudo 之外。請使用 `visudo`，它在存檔時會驗證語法：
 
 ```sh
-sudo visudo                                       # main file
-sudo visudo -f /usr/local/etc/sudoers.d/wheel     # a drop-in
-sudo visudo -c                                    # validate everything
+sudo visudo                                   # 主檔
+sudo visudo -f /usr/local/etc/sudoers.d/wheel # drop-in
+sudo visudo -c                                # 完整驗證
 ```
 
-`EDITOR=vi` (or `nano`, `vim`, …) before `visudo` picks the editor.
+執行前可用 `EDITOR=vi`（或 `nano`、`vim`）指定編輯器。
 
-### Optional: passwordless sudo for this dev VM
-
-If you don't want to keep typing your password on this single-user VM,
-swap the rule to `NOPASSWD`:
+### 選用：免密碼 sudo（僅限 dev 機）
 
 ```sh
 echo '%wheel ALL=(ALL:ALL) NOPASSWD: ALL' \
     | sudo tee /usr/local/etc/sudoers.d/wheel >/dev/null
-sudo visudo -c   # confirm parsed OK
+sudo visudo -c
 ```
 
-Trade-off: anyone who gets a shell as `rexwang` (e.g. via a leaked SSH
-key, a compromised desktop session, or a malicious script you run) gets
-instant root with no second factor. Fine for an isolated dev VM,
-**don't do this on a shared / production host**.
+⚠ 任何拿到 `rexwang` shell 的途徑都能直接取得 root。獨立開發機可接受，
+**請勿在共用 / 正式環境啟用**。
 
-### Logs
+---
 
-`sudo` events go to syslog; on FreeBSD they land in `/var/log/auth.log`
-(also visible via `tail -f /var/log/messages`). Failed authentications,
-allowed commands, and TTY are all recorded.
+## Zsh + Powerlevel10k
 
-## System info snapshot
+### 安裝步驟
 
 ```sh
-sshpass -p "$PW" ssh ... rexwang@172.16.242.134 '
-    echo "=== uname ===";   uname -a
-    echo "=== uptime ===";  uptime
-    echo "=== CPU ===";     sysctl hw.model hw.ncpu hw.machine
-    echo "=== Memory ==="; sysctl hw.physmem hw.usermem hw.realmem
-    echo "=== Disk ===";    df -h
-    echo "=== Network ==="; ifconfig
-    echo "=== Top processes ==="
-    ps -axro user,pid,%cpu,%mem,command | head -15
-'
+# 安裝 zsh 與 git
+echo "$PW" | sudo -S -p '' pkg install -y zsh git
+
+# 更換登入 shell
+echo "$PW" | sudo -S -p '' pw usermod rexwang -s /usr/local/bin/zsh
+
+# Clone Powerlevel10k
+git clone --depth=1 https://github.com/romkatv/powerlevel10k.git ~/powerlevel10k
 ```
 
-Findings: Intel Core Ultra 7 255H, 4 vCPU, ~16 GiB RAM, ZFS pool `zroot`
-(~57 GiB free), single NIC `em0` 172.16.242.134/24.
+`/etc/shells` 已包含 `/usr/local/bin/zsh` 與 `/usr/local/bin/rzsh`。
 
-## Installing software: `pkg` and the ports tree
+### `~/.zshrc`
 
-FreeBSD has two coexisting paths to install third-party software. **`pkg`**
-is the binary package manager — fast, pre-built, dependency-resolved.
-**Ports** is a source tree at `/usr/ports` where you `make install` from
-upstream sources with whatever options you flip. They share the same package
-database, so installs from either show up in `pkg info`.
-
-**Default to `pkg`.** Reach for ports only when you need a build option
-that's off by default, want to apply a local patch, or need a version
-that hasn't landed in the pkg repo yet.
-
-### `pkg` cheat-sheet
-
-```sh
-# Refresh the repo catalog (cheap; pkg auto-refreshes when stale anyway).
-sudo pkg update
-
-# Search
-pkg search <pattern>             # substring match on name + comment
-pkg search -L name -x '^foo[0-9]'  # regex restricted to name field
-pkg rquery '%n %v' '<pat>'       # remote: name + version, scriptable
-
-# Install / remove
-sudo pkg install -y <pkg> ...    # -y assumes yes, accepts multiple names
-sudo pkg delete <pkg>            # remove (its dependencies stay)
-sudo pkg autoremove              # prune orphan dependencies
-
-# Inspect
-pkg info                         # list everything installed
-pkg info -E <pat>                # exit 0 iff installed (good for scripts)
-pkg info <pkg>                   # detail for one package
-pkg info -l <pkg>                # list files installed by it
-pkg which /path/to/file          # which package owns this file
-pkg version -v                   # local vs remote version, all packages
-
-# Upgrade
-sudo pkg upgrade -y              # upgrade everything
-sudo pkg upgrade -y <pkg>        # one package only
-
-# Pin / unpin (block accidental upgrades, e.g. for a tested toolchain)
-sudo pkg lock <pkg>
-sudo pkg unlock <pkg>
-
-# Security
-pkg audit -F                     # fetch vuln DB, list affected installed pkgs
-```
-
-Repository config lives in `/etc/pkg/FreeBSD.conf` (system defaults) and
-`/usr/local/etc/pkg/repos/*.conf` (your overrides). The `latest` branch
-is recommended over `quarterly` for desktops/dev boxes.
-
-### Ports tree
-
-The official ports tree is now distributed via git (portsnap was retired).
-Clone once, pull to update:
-
-```sh
-sudo pkg install -y git                                    # if not already
-sudo git clone https://git.FreeBSD.org/ports.git /usr/ports
-sudo git -C /usr/ports pull --ff-only                      # update later
-```
-
-Find a port (categories like `editors/`, `devel/`, `www/`, `sysutils/`,
-`security/`, `lang/`, `x11/`):
-
-```sh
-cd /usr/ports
-ls editors/                        # browse a category
-make search name=vim               # search across the whole tree
-```
-
-Build and install one:
-
-```sh
-cd /usr/ports/editors/vim
-
-sudo make showconfig               # current options
-sudo make config-recursive         # tick options for this port + all deps,
-                                   # so dialogs don't pop mid-build
-sudo make install clean            # compile, install, then wipe work/
-
-# Later
-sudo make deinstall                # remove this port
-sudo make reinstall                # rebuild after toggling options
-```
-
-For a heavier ports workflow — building lots of ports cleanly in jails,
-serving your own pkg repo — install **poudriere** (`pkg install -y
-poudriere`). It's the same machinery the official build cluster uses.
-
-### Don't freely mix the two
-
-If you build a port locally, then run `sudo pkg upgrade`, pkg will happily
-replace your custom build with the standard binary (option flags reset).
-Either keep your custom builds in `pkg lock`, or commit to a poudriere-
-backed local repo for everything.
-
-## XFCE desktop install (Xorg + LightDM, VMware-tuned)
-
-The package set: `xorg` (full meta — pulls `xf86-video-vmware` and friends),
-`xfce` (DE meta), `lightdm` + `lightdm-gtk-greeter` (display manager and
-GTK greeter), `open-vm-tools` (host integration: clipboard, screen resize,
-guestinfo). Footprint: ~400 packages, 591 MiB download, ~4 GiB on-disk.
-
-```sh
-# 1. Install
-sshpass -p "$PW" ssh ... rexwang@172.16.242.134 \
-    "echo \"$PW\" | sudo -S -p '' pkg install -y \
-        xorg xfce lightdm lightdm-gtk-greeter open-vm-tools"
-
-# 2. Enable services at boot and start them now (single sudo session
-#    so the password is prompted only once)
-sshpass -p "$PW" ssh ... rexwang@172.16.242.134 \
-    "echo \"$PW\" | sudo -S -p '' sh -c '
-        sysrc dbus_enable=YES lightdm_enable=YES \
-              vmware_guestd_enable=YES moused_enable=YES
-        service dbus start
-        service moused start
-        service vmware-guestd start
-        service lightdm start
-    '"
-
-# 3. Verify from the SSH side (no GUI access required)
-sshpass -p "$PW" ssh ... rexwang@172.16.242.134 \
-    'pgrep -lf "lightdm|Xorg|dbus-daemon"; ls /var/log/lightdm/'
-```
-
-Expected to see in `pgrep`: `lightdm` supervisor, `Xorg :0 ... vt9 -novtswitch`,
-`lightdm-gtk-greeter`, plus per-seat `dbus-daemon` and `at-spi2`. Logs land in
-`/var/log/lightdm/{lightdm.log,seat0-greeter.log,x-0.log}` and
-`/var/log/Xorg.0.log`.
-
-The greeter only renders on the **VMware console window** — there's nothing
-to view from SSH. If the console is on a text VT after `service lightdm
-start`, press `Ctrl+Alt+F9` (Xorg attaches to vt9). The greeter's session
-dropdown defaults to *Xfce Session*.
-
-## Java toolchain (OpenJDK 21 + Maven + Gradle)
-
-```sh
-sshpass -p "$PW" ssh ... rexwang@172.16.242.134 \
-    "echo \"$PW\" | sudo -S -p '' pkg install -y openjdk21 maven gradle"
-```
-
-6 packages, 304 MiB download / 490 MiB on-disk. Pulls
-`openjdk21 21.0.10+7.1`, `maven 3.8.9` (the FreeBSD port lags upstream
-3.9.x — fine for most uses, swap to `pkg install maven-wrapper` per-project
-if you need newer), `gradle 9.3.1`, plus `javavmwrapper`, `alsa-lib`,
-`maven-wrapper`.
-
-`javavmwrapper` already exposes the active JDK at `/usr/local/bin/java`,
-so plain `java`/`javac` work without further config. Tools that look up
-`JAVA_HOME` by environment (some IDE-side gradle wrappers, etc.) want it
-exported — handled by `~/.zshrc` below.
-
-Verify:
-
-```sh
-sshpass -p "$PW" ssh ... rexwang@172.16.242.134 \
-    'java -version; mvn -v | head -1; gradle -v | grep ^Gradle'
-# openjdk version "21.0.10" 2026-01-20
-# Apache Maven 3.8.9 (e26b057cc3a17459358ef53e4d0e2e381bf08a1c)
-# Gradle 9.3.1
-```
-
-## Powerlevel10k (p10k) zsh theme + MesloLGS NF font
-
-`git` is required for the clone:
-
-```sh
-sshpass -p "$PW" ssh ... rexwang@172.16.242.134 \
-    "echo \"$PW\" | sudo -S -p '' pkg install -y git"
-```
-
-Install the theme as `rexwang` and stage the *rainbow* preset:
-
-```sh
-sshpass -p "$PW" ssh ... rexwang@172.16.242.134 '
-    git clone --depth=1 https://github.com/romkatv/powerlevel10k.git ~/powerlevel10k
-    cp ~/powerlevel10k/config/p10k-rainbow.zsh ~/.p10k.zsh
-'
-```
-
-Drop a starter `~/.zshrc` (the instant-prompt header **must** stay near
-the top, before any code that could prompt the user):
-
-```sh
-sshpass -p "$PW" ssh ... rexwang@172.16.242.134 'cat > ~/.zshrc' <<'ZSHRC'
-# ~/.zshrc
-
-# Powerlevel10k instant prompt — must stay close to the top.
+```zsh
+# 啟用 Powerlevel10k instant prompt（須保留在檔案頂端，位於任何輸出之前）
 if [[ -r "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh" ]]; then
   source "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh"
 fi
 
-# Java toolchain
-export JAVA_HOME=/usr/local/openjdk21
-export PATH="$JAVA_HOME/bin:$PATH"
+source ~/powerlevel10k/powerlevel10k.zsh-theme
 
-# History
+# 歷史紀錄
 HISTFILE=~/.zsh_history
 HISTSIZE=10000
 SAVEHIST=10000
-setopt SHARE_HISTORY HIST_IGNORE_DUPS HIST_IGNORE_SPACE
+setopt SHARE_HISTORY HIST_IGNORE_DUPS HIST_IGNORE_SPACE HIST_VERIFY
 
-# Sensible defaults
-setopt AUTO_CD AUTO_PUSHD PUSHD_IGNORE_DUPS
-bindkey -e
+# 常用設定
+setopt AUTO_CD CORRECT EXTENDED_GLOB NO_BEEP
+
+# 補全
 autoload -Uz compinit && compinit
+zstyle ':completion:*' menu select
+zstyle ':completion:*' matcher-list 'm:{a-z}={A-Z}'
 
-# Powerlevel10k theme
-source ~/powerlevel10k/powerlevel10k.zsh-theme
+# 按鍵綁定（emacs 模式）
+bindkey -e
+bindkey '^[[A' history-search-backward
+bindkey '^[[B' history-search-forward
+
+# 常用別名
+alias ll='ls -lAhF'
+alias la='ls -A'
+alias grep='grep --color=auto'
+alias df='df -h'
+alias pkg='sudo pkg'
+
+# 環境變數
+export EDITOR=vi
+export LANG=en_US.UTF-8
+export LC_ALL=en_US.UTF-8
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH"
+
 [[ -f ~/.p10k.zsh ]] && source ~/.p10k.zsh
-ZSHRC
 ```
 
-Re-style anytime via `p10k configure` — the wizard needs an interactive TTY.
-Sanity check the file with `zsh -n ~/.zshrc`.
+### Powerlevel10k 設定（`~/.p10k.zsh`）
 
-### MesloLGS NF font (required for the rainbow preset glyphs)
+精簡風格（lean style），設定檔位於 `~/.p10k.zsh`。
 
-The rainbow preset draws Powerline arrows and dev-icon glyphs that need a
-Nerd Font on the *display* terminal. Without one, you'll see tofu boxes.
+- **左側 prompt：** OS 圖示 → 目錄（智慧截短）→ git 狀態 → 換行 → `❯`
+- **右側 prompt：** 離開碼 · 指令耗時 · 背景工作數 · 時間
+
+隨時可重新執行互動式精靈（需要真實 TTY）：
 
 ```sh
-# 1. Fetch the four .ttf files into /tmp/meslo (no sudo needed)
-sshpass -p "$PW" ssh ... rexwang@172.16.242.134 '
-    set -e
-    mkdir -p /tmp/meslo && cd /tmp/meslo
-    for f in "Regular" "Bold" "Italic" "Bold Italic"; do
-        enc=$(printf "%s" "$f" | sed "s/ /%20/g")
-        curl -fsSL -o "MesloLGS NF $f.ttf" \
-            "https://github.com/romkatv/powerlevel10k-media/raw/master/MesloLGS%20NF%20${enc}.ttf"
-    done
+p10k configure
+```
+
+Nerd Font 圖示（``、`⎇` 等）需要終端機使用 **MesloLGS NF** 或其他
+Nerd Font，否則會顯示豆腐方塊。
+
+---
+
+## X 視窗系統（Xorg + XFCE + LightDM）
+
+### 架構概覽
+
+| 層次 | 套件 | 說明 |
+|------|------|------|
+| X 伺服器 | `xorg` 1.21.1.22 | 完整 meta 套件 |
+| GPU 驅動 | `drm-kmod` → `i915kms` | Intel UHD 620 核心模組 |
+| 輸入驅動 | `xf86-input-libinput` | 指標、鍵盤、觸控板 |
+| 桌面環境 | `xfce` + `xfce4-goodies` | XFCE 4 完整版 + 額外工具 |
+| 顯示管理員 | `lightdm` + `lightdm-gtk-greeter` | greeter 顯示在 VT9 |
+| Session 管理員 | `seatd` | FreeBSD 上的 logind 替代方案 |
+
+### 安裝指令
+
+```sh
+# GPU 核心驅動
+echo "$PW" | sudo -S -p '' pkg install -y drm-kmod
+
+# X 伺服器 + XFCE + LightDM
+echo "$PW" | sudo -S -p '' pkg install -y \
+    xorg xfce xfce4-goodies \
+    lightdm lightdm-gtk-greeter \
+    seatd
+```
+
+### `/etc/rc.conf` 設定項目
+
+```sh
+sysrc kld_list="i915kms"          # 開機時載入 Intel DRM
+sysrc dbus_enable=YES
+sysrc moused_enable=YES
+sysrc devd_enable=YES
+sysrc seatd_enable=YES
+sysrc lightdm_enable=YES          # 開機自動進入圖形登入畫面
+sysrc consolekit_enable=YES
+```
+
+### Xorg 設定（`/etc/X11/xorg.conf.d/`）
+
+**`10-modesetting.conf`** — Intel UHD 620，使用 modesetting + DRI3 + Glamor：
+
+```
+Section "Device"
+    Identifier  "Intel UHD 620"
+    Driver      "modesetting"
+    BusID       "PCI:0:2:0"
+    Option      "AccelMethod" "glamor"
+    Option      "DRI" "3"
+EndSection
+
+Section "Screen"
+    Identifier  "Default Screen"
+    Device      "Intel UHD 620"
+    DefaultDepth 24
+    SubSection "Display"
+        Depth 24
+        Modes "1920x1080" "1600x900" "1280x800" "1024x768"
+    EndSubSection
+EndSection
+```
+
+**`20-libinput.conf`** — 指標、鍵盤、觸控板：
+
+```
+Section "InputClass"
+    Identifier  "libinput pointer"
+    MatchIsPointer "on"
+    Driver      "libinput"
+    Option      "NaturalScrolling" "true"
+EndSection
+
+Section "InputClass"
+    Identifier  "libinput keyboard"
+    MatchIsKeyboard "on"
+    Driver      "libinput"
+    Option      "XkbLayout" "us"
+EndSection
+
+Section "InputClass"
+    Identifier  "libinput touchpad"
+    MatchIsTouchpad "on"
+    Driver      "libinput"
+    Option      "Tapping" "on"
+    Option      "NaturalScrolling" "true"
+    Option      "DisableWhileTyping" "true"
+EndSection
+```
+
+### LightDM 主要設定
+
+`/usr/local/etc/lightdm/lightdm.conf`：
+```ini
+user-session=xfce
+greeter-session=lightdm-gtk-greeter
+minimum-vt=9
+logind-check-graphical=false
+```
+
+`/usr/local/etc/lightdm/lightdm-gtk-greeter.conf`：
+```ini
+[greeter]
+theme-name = Greybird
+icon-theme-name = elementary-xfce
+font-name = Sans 11
+clock-format = %a, %b %d  %H:%M
+background = /usr/local/share/xfce4/backdrops/xfce-shapes.svg
+```
+
+### `~/.xinitrc`（不使用 LightDM 時直接執行 `startx`）
+
+```sh
+#!/bin/sh
+export XDG_SESSION_TYPE=x11
+export XDG_CURRENT_DESKTOP=XFCE
+
+if [ -z "$DBUS_SESSION_BUS_ADDRESS" ]; then
+  eval $(dbus-launch --sh-syntax --exit-with-session)
+fi
+
+exec startxfce4
+```
+
+### 必要的群組設定
+
+```sh
+# rexwang 必須同時屬於 video 與 _seatd 群組
+sudo pw groupmod video  -m rexwang
+sudo pw groupmod _seatd -m rexwang
+```
+
+### 進入 greeter
+
+LightDM greeter 執行在 **VT9**。若開機後停在文字終端機，請按：
+```
+Ctrl + Alt + F9
+```
+以 `rexwang` 登入後自動進入 XFCE session。
+
+### 手動啟動服務（首次安裝後）
+
+```sh
+echo "$PW" | sudo -S -p '' sh -c '
+    kldload i915kms
+    service dbus start
+    service moused start
+    service seatd start
+    service lightdm start
 '
-
-# 2. Install system-wide and refresh fontconfig cache
-sshpass -p "$PW" ssh ... rexwang@172.16.242.134 \
-    "echo \"$PW\" | sudo -S -p '' sh -c '
-        mkdir -p /usr/local/share/fonts/MesloLGS-NF
-        cp /tmp/meslo/*.ttf /usr/local/share/fonts/MesloLGS-NF/
-        chmod 644 /usr/local/share/fonts/MesloLGS-NF/*.ttf
-        fc-cache -f /usr/local/share/fonts
-    '"
-
-# 3. Verify
-sshpass -p "$PW" ssh ... rexwang@172.16.242.134 'fc-list | grep -i MesloLGS'
 ```
 
-Then in the **XFCE Terminal Emulator**: *Edit → Preferences → Appearance →
-Font → MesloLGS NF Regular*. For a local terminal SSHing in, set the same
-font on the local side.
+---
 
-## C/C++ toolchain (gcc15)
+## 有線網路（`em0`）
 
-Base FreeBSD 15.0 already ships **clang 19.1.7** as `cc`/`c++` — that's the
-default C/C++ compiler and works out of the box. To add the latest GCC:
+Intel Gigabit Ethernet，始終連線的有線網路。
+
+| 項目 | 值 |
+|------|----|
+| 介面 | `em0` |
+| IP | `10.0.0.4/24`（DHCP）|
+| 閘道 | `10.0.0.1` |
+
+**`/etc/rc.conf` 設定項目：**
 
 ```sh
-sshpass -p "$PW" ssh ... rexwang@172.16.242.134 \
-    "echo \"$PW\" | sudo -S -p '' pkg install -y gcc15"
+ifconfig_em0="DHCP"
 ```
 
-4 packages (`gcc15`, `binutils`, `mpc`, `mpfr`), 117 MiB download /
-556 MiB on-disk. Binaries land at `/usr/local/bin/gcc15`,
-`/usr/local/bin/g++15`. Runtime libs (`libstdc++.so.6`, `libgcc_s.so.1`)
-at `/usr/local/lib/gcc15/` — link with `-Wl,-rpath=/usr/local/lib/gcc15`
-so distributed binaries find them at runtime. (For ports using
-`USES=compiler`/`USE_GCC` this happens automatically.)
-
-If you need a newer Clang than base, add `pkg install -y llvm22` — gives
-`/usr/local/bin/clang22` and `clang++22` (versioned, doesn't replace base).
-
-### Hello-world test compile
+**查詢 / 更新：**
 
 ```sh
-sshpass -p "$PW" ssh ... rexwang@172.16.242.134 '
-    set -e
-    mkdir -p ~/hello && cd ~/hello
+ifconfig em0                        # 顯示目前 IP
+sudo dhclient em0                   # 重新取得 DHCP 租約
+```
 
-    cat > hello.c <<EOF
-#include <stdio.h>
-int main(void) {
-    printf("Hello from C, built by gcc15 on FreeBSD!\n");
-    return 0;
+---
+
+## 無線網路（`wlan0`）
+
+Intel Wireless 8265/8275（`iwm0`），連接至 `milkway` 5 GHz 基地台。
+
+| 項目 | 值 |
+|------|----|
+| 介面 | `wlan0`（parent：`iwm0`）|
+| SSID | `milkway` |
+| 認證 | WPA2-PSK（AES-CCM）|
+| 頻段 | 5 GHz，channel 40（5200 MHz，802.11a）|
+| BSSID | `34:98:b5:a8:56:37` |
+| IP | `10.0.0.10/24`（DHCP）|
+| 地區 | TW（台灣）|
+
+### `/etc/rc.conf` 設定項目
+
+```sh
+wlans_iwm0="wlan0"
+create_args_wlan0="country TW regdomain TAIWAN"
+ifconfig_wlan0="WPA DHCP"
+ifconfig_wlan0_ipv6="inet6 accept_rtadv"
+```
+
+### `/etc/wpa_supplicant.conf`
+
+```
+ctrl_interface=/var/run/wpa_supplicant
+eapol_version=2
+ap_scan=1
+fast_reauth=1
+
+network={
+    ssid="milkway"
+    scan_ssid=0
+    psk="0000FFFF"
+    priority=5
 }
-EOF
-
-    cat > hello.cpp <<EOF
-#include <iostream>
-#include <string_view>
-int main() {
-    constexpr std::string_view who = "C++23";
-    std::cout << "Hello from " << who << ", built by g++15 on FreeBSD!\n";
+network={
+    priority=0
+    key_mgmt=NONE
 }
-EOF
+```
 
-    gcc15 -O2 -Wall -Wextra -o hello_c   hello.c
-    g++15 -O2 -Wall -Wextra -std=c++23 \
-          -Wl,-rpath=/usr/local/lib/gcc15 \
-          -o hello_cpp hello.cpp
+### 連線 / 狀態查詢
 
-    ./hello_c
-    ./hello_cpp
-    ldd ./hello_cpp | head
+```sh
+# 查詢關聯狀態與 IP
+ifconfig wlan0
+wpa_cli -i wlan0 status
+
+# 重新取得 DHCP 租約
+sudo dhclient wlan0
+
+# 掃描附近的 AP
+sudo ifconfig wlan0 up scan
+
+# 透過 WiFi 驗證網際網路連線
+ping -c3 8.8.8.8
+```
+
+---
+
+## 安裝軟體：`pkg`
+
+```sh
+sudo pkg update                      # 重整 catalog
+sudo pkg install -y <套件>           # 安裝
+sudo pkg delete <套件>               # 移除
+sudo pkg autoremove                  # 清掉孤兒相依
+pkg info                             # 列出已安裝套件
+pkg search <關鍵字>                  # 搜尋
+pkg info -l <套件>                   # 列出套件安裝的檔案
+pkg which /path/to/file              # 查某個檔案屬於哪個套件
+sudo pkg upgrade -y                  # 全部升級
+pkg audit -F                         # 檢查已知漏洞
+```
+
+Repository 設定：`/usr/local/etc/pkg/repos/`——桌面 / 開發機建議使用 `latest` 分支。
+
+---
+
+## 系統資訊查詢
+
+```sh
+sshpass -p "$PW" ssh \
+    -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+    rexwang@10.0.0.4 '
+    echo "=== uname ===";   uname -a
+    echo "=== uptime ===";  uptime
+    echo "=== CPU ===";     sysctl hw.model hw.ncpu
+    echo "=== Memory ===";  sysctl hw.physmem
+    echo "=== Disk ===";    df -h
+    echo "=== Network ==="; ifconfig em0 wlan0 | grep inet
+    echo "=== GPU ===";     pciconf -lv | grep -A2 vgapci
 '
-```
-
-Expected: both binaries print their hello message. `ldd hello_cpp` should
-resolve `libstdc++.so.6` and `libgcc_s.so.1` from `/usr/local/lib/gcc15/`
-(proof the rpath took effect).
-
-## Bootstrap history (how we got here)
-
-Initial state had three privilege walls — recorded for future reference in
-case the VM is reset.
-
-1. **`sudo` blocked** — `sudo` was installed but `rexwang` had no sudoers
-   entry, so it failed silently (exit 1, no output).
-2. **`su` blocked** — FreeBSD's default `/etc/pam.d/su` restricts `su` to
-   root to members of `wheel` only. Non-wheel users get `su: Sorry` *before*
-   the password prompt, so even the correct root password is useless.
-3. **Direct `root@` SSH disabled** — `Permission denied (publickey,
-   keyboard-interactive)` regardless of password.
-
-Two heredoc gotchas worth remembering:
-
-- `ssh -tt` + heredoc to drive `su` does not work: `tcsh`'s startup runs
-  `resizewin`, which sends a terminal cursor query and eats the early stdin,
-  so commands following `su -` are silently lost.
-- Driving the pty with `pexpect` works, but watch the prompt regex — it must
-  allow text between `Password` and `:` (`Password for rexwang@mybsd:`).
-
-The unblock required exactly one command on the **VM console** (not SSH):
-
-```sh
-pw groupmod wheel -m rexwang
-```
-
-After that, the rest was scriptable from a normal SSH session: install zsh,
-write `/usr/local/etc/sudoers.d/wheel`, `chsh -s /usr/local/bin/zsh rexwang`,
-`visudo -c` to validate. Scripts used:
-
-- `/tmp/install_zsh.py` — pexpect driver: `ssh → su → pkg install -y zsh`.
-- `/tmp/configure_shell_sudo.py` — pexpect driver that updates `/etc/shells`,
-  `chsh`, and writes `/usr/local/etc/sudoers.d/wheel` with `visudo -c`
-  validation. Uses a `__DONE_$?__` sentinel between commands so the prompt
-  matcher doesn't mis-sync on output containing `# `.
-
-If you need pexpect locally:
-
-```sh
-pip3 install pexpect    # 4.9.0
 ```
