@@ -38,6 +38,7 @@ read -rs PW && export PW   # 輸入密碼後按 Enter
 - Java 工具鏈：`openjdk21` 21.0.10、`maven39` 3.9.14、`gradle` 9.5.1。
 - Nerd Fonts：MesloLGS / JetBrainsMono / FiraCode / Symbols（系統層級）。
 - Arduino CLI：`avr-gcc` 14.2、`avrdude` 7.3、`arduino-builder`、`simavr` 1.7。
+- Pico SDK：`arm-none-eabi-gcc` 14.2、`cmake`、`pico-sdk` 2.1.1（`~/pico/`）。
 
 ---
 
@@ -733,6 +734,124 @@ timeout 2 simavr -m atmega328p -f 16000000 blink.elf
 # 燒錄（接上 Uno 後）
 avrdude -c arduino -p m328p -P /dev/cuaU0 -b 115200 -U flash:w:blink.hex
 ```
+
+---
+
+## Raspberry Pi Pico 開發環境（RP2040 / RP2350）
+
+### 架構概覽
+
+| 工具 | 來源 | 版本 | 說明 |
+|------|------|------|------|
+| `arm-none-eabi-gcc` | pkg `gcc-arm-embedded` | 14.2.1 | ARM Cortex-M 交叉編譯器 |
+| `cmake` | pkg | 3.31.10 | 建置系統 |
+| `ninja` | pkg | 1.13.2 | 快速建置後端 |
+| `picocom` | pkg | 3.1 | 序列埠監控（USB CDC）|
+| `openocd` | pkg | 0.12.0 | SWD 除錯 + 燒錄（Picoprobe）|
+| `pico-sdk` | GitHub clone | 2.1.1 | 官方 SDK（含 TinyUSB、mbedTLS）|
+| `pico-examples` | GitHub clone | sdk-2.1.1 | 官方範例程式 |
+
+> `pico-sdk` 和 `pico-examples` 安裝於 `~/pico/`。
+
+### 安裝指令
+
+```sh
+# 1. 系統套件
+echo "$PW" | sudo -S -p '' pkg install -y cmake ninja picocom
+
+# 2. 加入 ~/.zshrc（已設定）
+export PATH="/usr/local/gcc-arm-embedded-14.2.rel1/bin:$PATH"
+export PICO_SDK_PATH="$HOME/pico/pico-sdk"
+
+# 3. Clone SDK 與範例
+mkdir -p ~/pico
+git clone --depth=1 --branch 2.1.1 \
+    https://github.com/raspberrypi/pico-sdk.git ~/pico/pico-sdk
+git -C ~/pico/pico-sdk submodule update --init --depth=1
+git clone --depth=1 --branch sdk-2.1.1 \
+    https://github.com/raspberrypi/pico-examples.git ~/pico/pico-examples
+```
+
+### `~/.zshrc` 新增項目
+
+```zsh
+export PATH="/usr/local/gcc-arm-embedded-14.2.rel1/bin:..."
+export PICO_SDK_PATH=$HOME/pico/pico-sdk
+```
+
+### 建置流程
+
+```sh
+export PICO_SDK_PATH=$HOME/pico/pico-sdk
+mkdir build && cd build
+
+# Pico 1（RP2040）
+cmake ../pico-examples -DPICO_BOARD=pico -DCMAKE_BUILD_TYPE=Release -G Ninja
+
+# Pico 2（RP2350）
+cmake ../pico-examples -DPICO_BOARD=pico2 -DCMAKE_BUILD_TYPE=Release -G Ninja
+
+# 編譯目標（blink / hello_usb / hello_uart / …）
+ninja blink
+ninja hello_usb
+```
+
+輸出檔案：
+- `blink/blink.uf2` — 拖曳燒錄用（BOOTSEL 模式）
+- `blink/blink.elf` — OpenOCD / GDB 除錯用
+
+### 燒錄方式
+
+**UF2 拖曳燒錄（最簡單）**
+
+1. 按住 **BOOTSEL** 鈕，同時插入 USB
+2. Pico 出現為 USB 磁碟機（FreeBSD 上為 `/dev/da0`）
+3. 掛載並複製：
+
+```sh
+sudo mount -t msdosfs /dev/da0 /mnt
+sudo cp blink.uf2 /mnt/
+sudo umount /mnt
+# Pico 自動重開並執行程式
+```
+
+**OpenOCD + Picoprobe（SWD 除錯燒錄）**
+
+```sh
+openocd -f interface/cmsis-dap.cfg \
+        -f target/rp2040.cfg \
+        -c "program blink.elf verify reset exit"
+```
+
+### 序列監控（hello_usb / hello_uart）
+
+```sh
+# USB CDC（hello_usb）
+picocom -b 115200 /dev/cuaU0
+
+# UART（hello_uart，接 TX/RX 至 USB-Serial 轉換器）
+picocom -b 115200 /dev/cuaU0
+
+# 離開：Ctrl+A  Ctrl+X
+```
+
+### 支援板型（`-DPICO_BOARD=`）
+
+| 板型 | 值 | 晶片 |
+|------|----|------|
+| Raspberry Pi Pico | `pico` | RP2040 |
+| Raspberry Pi Pico W | `pico_w` | RP2040 + CYW43439 WiFi |
+| Raspberry Pi Pico 2 | `pico2` | RP2350 |
+| Raspberry Pi Pico 2 W | `pico2_w` | RP2350 + WiFi |
+| Adafruit Feather RP2040 | `adafruit_feather_rp2040` | RP2040 |
+
+### 驗證結果
+
+| 目標 | 板型 | Flash | SRAM | UF2 |
+|------|------|------:|-----:|----:|
+| `blink` | Pico 1（RP2040）| 6.5 KB | 1.2 KB | 13 KB ✅ |
+| `hello_usb` | Pico 1（RP2040）| 22.9 KB | 3.9 KB | 45 KB ✅ |
+| `blink` | Pico 2（RP2350）| 5.8 KB | 0.8 KB | 13 KB ✅ |
 
 ---
 
