@@ -194,6 +194,7 @@ alias pkg='sudo pkg'
 export EDITOR=vi
 export LANG=en_US.UTF-8
 export LC_ALL=en_US.UTF-8
+export JAVA_HOME=/usr/local/openjdk21
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH"
 
 [[ -f ~/.p10k.zsh ]] && source ~/.p10k.zsh
@@ -212,8 +213,8 @@ export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH"
 p10k configure
 ```
 
-Nerd Font 圖示（``、`⎇` 等）需要終端機使用 **MesloLGS NF** 或其他
-Nerd Font，否則會顯示豆腐方塊。
+Nerd Font 圖示（``、`⎇` 等）需要終端機使用 **MesloLGS Nerd Font** 或其他
+Nerd Font，否則會顯示豆腐方塊。字型已系統層級安裝，見「Nerd Fonts」章節。
 
 ---
 
@@ -453,6 +454,102 @@ sudo ifconfig wlan0 up scan
 
 # 透過 WiFi 驗證網際網路連線
 ping -c3 8.8.8.8
+```
+
+---
+
+## Java 工具鏈
+
+| 套件 | 版本 | 路徑 |
+|------|------|------|
+| `openjdk21` | 21.0.10+7.1 | `/usr/local/openjdk21` |
+| `maven39` | 3.9.14 | `/usr/local/share/java/apache-maven-3.9` |
+| `gradle` | 9.5.1 | `/usr/local/share/java/gradle` |
+| `javavmwrapper` | 2.7.10 | 統一入口 `/usr/local/bin/java` |
+
+### 安裝指令
+
+```sh
+echo "$PW" | sudo -S -p '' pkg install -y openjdk21 maven39 gradle
+```
+
+### procfs（openjdk 必要）
+
+```sh
+# 立即掛載
+sudo mount -t procfs proc /proc
+
+# 永久生效（寫入 /etc/fstab）
+printf "proc\t/proc\t\tprocfs\t\trw\t0\t0\n" | sudo tee -a /etc/fstab
+```
+
+`/etc/fstab` 的 procfs 條目：
+```
+proc    /proc           procfs          rw      0       0
+```
+
+### `JAVA_HOME`（加入 `~/.zshrc`）
+
+```sh
+export JAVA_HOME=/usr/local/openjdk21
+```
+
+`javavmwrapper` 已將 `/usr/local/bin/java` 指向目前選用的 JDK，
+`java`/`javac` 可直接使用。`JAVA_HOME` 供需要明確路徑的工具（IDE、Gradle wrapper 等）使用。
+
+### 版本驗證
+
+```sh
+java -version      # openjdk version "21.0.10" 2026-01-20
+javac -version     # javac 21.0.10
+mvn --version      # Apache Maven 3.9.14 ...
+gradle --version   # Gradle 9.5.1 / JVM 21.0.10
+```
+
+---
+
+## Nerd Fonts
+
+Powerlevel10k 以及多種終端工具需要 Nerd Font 才能正確顯示圖示（``、`⎇` 等）；
+無 Nerd Font 時會看到豆腐方塊。
+
+### 已安裝字型（系統層級，路徑 `/usr/local/share/fonts/nerd-fonts/`）
+
+| 套件 | 字族名稱 | 用途 |
+|------|---------|------|
+| `nerd-fonts-meslo` | **MesloLGS Nerd Font** | Powerlevel10k 官方推薦 ✅ |
+| `nerd-fonts-jetbrainsmono` | **JetBrainsMono Nerd Font** | 開發用等寬字型 |
+| `nerd-fonts-firacode` | **FiraCode Nerd Font** | 支援連字的等寬字型 |
+| `nerd-fonts-symbols` | **Symbols Nerd Font** | 純圖示備用字型 |
+
+### 安裝指令
+
+```sh
+echo "$PW" | sudo -S -p '' pkg install -y \
+    nerd-fonts-meslo \
+    nerd-fonts-jetbrainsmono \
+    nerd-fonts-firacode \
+    nerd-fonts-symbols
+sudo fc-cache -f
+```
+
+### 在 XFCE 終端機設定字型
+
+**XFCE Terminal：** *Edit → Preferences → Appearance → Font*
+→ 選擇 `MesloLGS Nerd Font Regular`，大小 12
+
+**其他常用選項：**
+- `JetBrainsMono Nerd Font Regular`
+- `FiraCode Nerd Font Regular`（有連字）
+
+> 若是從本機 SSH 連入，**本機終端機**也必須設定 Nerd Font，
+> 否則 Powerlevel10k 圖示仍會顯示為豆腐方塊。
+
+### 驗證字型已載入
+
+```sh
+fc-list | grep -i "MesloLGS Nerd"
+fc-list | grep -i "JetBrainsMono Nerd"
 ```
 
 ---
