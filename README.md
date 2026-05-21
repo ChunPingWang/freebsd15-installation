@@ -35,6 +35,9 @@ read -rs PW && export PW   # 輸入密碼後按 Enter
 - X 視窗系統：**Xorg 1.21** + **XFCE 4** + **LightDM**（greeter 顯示在 VT9）。
 - 有線網路：`em0` → `10.0.0.4/24`，DHCP。
 - 無線網路：`wlan0` → `milkway`（WPA2-PSK，5 GHz）→ `10.0.0.10/24`，DHCP。
+- Java 工具鏈：`openjdk21` 21.0.10、`maven39` 3.9.14、`gradle` 9.5.1。
+- Nerd Fonts：MesloLGS / JetBrainsMono / FiraCode / Symbols（系統層級）。
+- Arduino CLI：`avr-gcc` 14.2、`avrdude` 7.3、`arduino-builder`、`simavr` 1.7。
 
 ---
 
@@ -570,6 +573,166 @@ pkg audit -F                         # 檢查已知漏洞
 ```
 
 Repository 設定：`/usr/local/etc/pkg/repos/`——桌面 / 開發機建議使用 `latest` 分支。
+
+---
+
+## Arduino 開發環境（CLI + 模擬器）
+
+### 架構概覽
+
+| 套件 | 版本 | 用途 |
+|------|------|------|
+| `avr-gcc` | 14.2.0 | AVR C/C++ 交叉編譯器 |
+| `avr-libc` | 2.2.0 | AVR C 標準函式庫（`<avr/io.h>` 等）|
+| `avr-binutils` | 2.44 | `ld`、`objcopy`、`objdump`、`nm`… |
+| `avr-gdb` | 7.3.1 | AVR 原始碼層級除錯器 |
+| `avrdude` | 7.3 | 燒錄工具（USB / ISP / JTAG）|
+| `arduino-builder` | 1.3.25 | CLI sketch 編譯器（不需 IDE）|
+| `arduino-core` | 1.6.18 | Arduino 核心函式庫 |
+| `arduino-tools` | 1.8.2 | 編譯工具整合套件 |
+| `simavr` | 1.7 | ATmega / ATtiny 軟體模擬器（**無需硬體**）|
+| `openocd` | 0.12.0 | JTAG / SWD 除錯器（ARM + AVR）|
+| `gcc-arm-embedded` | 14.2r1 | ARM Cortex-M/R 交叉編譯器（bonus）|
+| `bossa` | 1.9.1 | SAM 晶片燒錄工具（Arduino Due 等）|
+
+> Arduino IDE 2.x 目前**不在** FreeBSD pkg 中（Electron 架構，尚未 porting）。
+
+### 安裝指令
+
+```sh
+echo "$PW" | sudo -S -p '' pkg install -y \
+    avr-gcc avr-libc avr-binutils avr-gdb \
+    avrdude arduino-builder arduino-core arduino-tools \
+    simavr
+```
+
+### USB 序列埠權限
+
+FreeBSD 的裝置名稱與 Linux 不同：
+
+| Linux | FreeBSD | 說明 |
+|-------|---------|------|
+| `/dev/ttyUSB0` | `/dev/ttyU0` | USB-Serial 轉換器 |
+| `/dev/ttyACM0` | `/dev/cuaU0` | Arduino Uno / CDC-ACM |
+
+**群組設定（一次性）：**
+
+```sh
+# 加入 dialer（序列埠）與 operator（USB raw）
+sudo pw groupmod dialer   -m rexwang
+sudo pw groupmod operator -m rexwang
+# 登出重新登入後生效，或：newgrp dialer
+```
+
+`rexwang` 目前群組：`wheel`, `operator`, `video`, `dialer` ✅
+
+**`/etc/devfs.rules`（`devfs_system_ruleset=localrules`）：**
+
+```
+[localrules=10]
+    add path ugen* mode 0660 group operator
+    add path usb/* mode 0660 group operator
+    add path usb   mode 0770 group operator
+    add path ttyU* mode 0660 group dialer
+    add path cuaU* mode 0660 group dialer
+```
+
+`/etc/rc.conf` 加入：
+```sh
+sysrc devfs_system_ruleset=localrules
+```
+
+插入 Arduino 後確認裝置：
+```sh
+dmesg | tail -5          # 看 ucom / ttyU 出現
+ls /dev/cuaU*            # 列出 USB 序列裝置
+```
+
+### 編譯流程
+
+**以 ATmega328P（Arduino Uno）為例：**
+
+```sh
+# 1. 編譯 C 原始碼 → ELF
+avr-gcc -mmcu=atmega328p -DF_CPU=16000000UL -Os -o sketch.elf sketch.c
+
+# 2. 轉換為 HEX（avrdude 燒錄格式）
+avr-objcopy -O ihex -R .eeprom sketch.elf sketch.hex
+
+# 3. 查看 Flash / SRAM 用量
+avr-size --format=berkeley sketch.elf
+# text = Flash，data = 初始化變數，bss = 未初始化變數
+```
+
+**常用 MCU 的 `-mmcu` 旗標：**
+
+| Arduino 板 | MCU | `-mmcu` | Flash |
+|-----------|-----|---------|-------|
+| Uno / Nano | ATmega328P | `atmega328p` | 32 KB |
+| Mega 2560 | ATmega2560 | `atmega2560` | 256 KB |
+| Leonardo | ATmega32U4 | `atmega32u4` | 32 KB |
+| Uno R4 | RA4M1（ARM）| — 用 ARM 工具鏈 | 256 KB |
+
+### 燒錄到實體 Arduino
+
+```sh
+# Uno / Nano（USB-Serial）
+avrdude -c arduino -p m328p -P /dev/cuaU0 -b 115200 -U flash:w:sketch.hex
+
+# 燒錄速率依 bootloader；Nano clone 常需 -b 57600
+avrdude -c arduino -p m328p -P /dev/cuaU0 -b 57600  -U flash:w:sketch.hex
+
+# 驗證已燒入（-U flash:v:...）
+avrdude -c arduino -p m328p -P /dev/cuaU0 -b 115200 -U flash:v:sketch.hex
+```
+
+### 模擬執行（simavr，無需硬體）
+
+```sh
+# 查看支援的晶片
+simavr --list-cores
+
+# 模擬 ATmega328P @ 16 MHz（Ctrl+C 停止）
+simavr -m atmega328p -f 16000000 sketch.elf
+
+# 限制執行時間（例如 5 秒後自動停止）
+timeout 5 simavr -m atmega328p -f 16000000 sketch.elf
+```
+
+支援的晶片包括：`atmega328p`、`atmega2560`、`atmega1284p`、`atmega32`、
+`atmega16`、`attiny25`、`attiny44`、`attiny2313a` 等。
+
+### 完整 Blink 範例
+
+```c
+/* blink.c — 讓 Uno 的 pin 13（PB5）每 500 ms 閃爍一次 */
+#define F_CPU 16000000UL
+#include <avr/io.h>
+#include <util/delay.h>
+
+int main(void) {
+    DDRB |= (1 << PB5);        // PB5 設為輸出（Arduino pin 13）
+    while (1) {
+        PORTB |=  (1 << PB5);  // LED ON
+        _delay_ms(500);
+        PORTB &= ~(1 << PB5);  // LED OFF
+        _delay_ms(500);
+    }
+}
+```
+
+```sh
+avr-gcc -mmcu=atmega328p -DF_CPU=16000000UL -Os -o blink.elf blink.c
+avr-objcopy -O ihex -R .eeprom blink.elf blink.hex
+avr-size --format=berkeley blink.elf
+# text=176  data=0  bss=0  → 只用了 176 bytes Flash ✅
+
+# 模擬
+timeout 2 simavr -m atmega328p -f 16000000 blink.elf
+
+# 燒錄（接上 Uno 後）
+avrdude -c arduino -p m328p -P /dev/cuaU0 -b 115200 -U flash:w:blink.hex
+```
 
 ---
 
