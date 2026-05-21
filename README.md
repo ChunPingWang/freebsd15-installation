@@ -870,3 +870,113 @@ sshpass -p "$PW" ssh \
     echo "=== GPU ===";     pciconf -lv | grep -A2 vgapci
 '
 ```
+
+---
+
+## 學習資源
+
+### 官方文件
+
+| 資源 | 網址 | 說明 |
+|------|------|------|
+| **FreeBSD Handbook** | https://docs.freebsd.org/en/books/handbook/ | 最重要的入門到進階完整手冊 |
+| **FreeBSD FAQ** | https://docs.freebsd.org/en/books/faq/ | 常見問題解答 |
+| **Man Pages（線上）** | https://man.freebsd.org/ | 所有指令、系統呼叫、設定檔的手冊頁 |
+| **Porter's Handbook** | https://docs.freebsd.org/en/books/porters-handbook/ | 如何撰寫 / 維護 ports |
+| **Developer's Handbook** | https://docs.freebsd.org/en/books/developers-handbook/ | 核心開發、系統程式設計 |
+| **Design and Implementation** | https://docs.freebsd.org/en/books/arch-handbook/ | FreeBSD 架構手冊 |
+| **Release Notes** | https://www.freebsd.org/releases/ | 各版本發行說明 |
+| **Security Advisories** | https://www.freebsd.org/security/advisories/ | 官方資安公告 |
+
+### 書籍
+
+| 書名 | 作者 | 說明 |
+|------|------|------|
+| **Absolute FreeBSD, 3rd Ed.** | Michael W. Lucas | 最推薦的實用入門書，涵蓋日常管理到進階調校 |
+| **FreeBSD Mastery: Storage Essentials** | Michael W. Lucas | ZFS、GEOM、磁碟管理深入解說 |
+| **FreeBSD Mastery: Advanced ZFS** | Michael W. Lucas & Allan Jude | ZFS 進階主題 |
+| **FreeBSD Mastery: Jails** | Michael W. Lucas | FreeBSD Jail 容器技術 |
+| **FreeBSD Mastery: Networking** | Michael W. Lucas | 網路設定與防火牆（pf）|
+| **The Design and Implementation of the FreeBSD Operating System, 2nd Ed.** | McKusick, Neville-Neil, Watson | BSD 核心實作原理（學術向）|
+| **UNIX and Linux System Administration Handbook, 5th Ed.** | Nemeth et al. | 通用 Unix 管理，含 BSD 章節 |
+
+> Michael W. Lucas 的書可在 https://mwl.io/ 購買（DRM-free PDF）。
+
+### 影音教學
+
+| 頻道 / 節目 | 網址 | 說明 |
+|------------|------|------|
+| **BSD Now** | https://www.bsdnow.tv/ | 每週 BSD 新聞 + 深入訪談 Podcast（最活躍）|
+| **FreeBSD Foundation YouTube** | https://www.youtube.com/@FreeBSDProject | 官方演講、BSDCan / EuroBSD 錄影 |
+| **RoboNuggets（YouTube）** | 搜尋 "FreeBSD tutorial" | 桌面安裝與設定教學影片 |
+| **BSDCan 議程錄影** | https://www.bsdcan.org/ | 年度 FreeBSD 研討會完整錄影 |
+| **EuroBSDCon 議程錄影** | https://eurobsdcon.org/ | 歐洲 BSD 研討會錄影 |
+
+### 社群與論壇
+
+| 平台 | 說明 |
+|------|------|
+| **FreeBSD Forums** | https://forums.freebsd.org/ — 官方論壇，新手友善 |
+| **FreeBSD Mailing Lists** | https://lists.freebsd.org/ — `freebsd-questions`（一般）、`freebsd-ports`、`freebsd-current` |
+| **Reddit r/freebsd** | https://www.reddit.com/r/freebsd/ |
+| **IRC `#freebsd`** | irc.libera.chat — 即時問答 |
+| **Discord（unofficial）** | https://discord.gg/freebsd — 非官方 Discord 伺服器 |
+| **FreeBSD Wiki** | https://wiki.freebsd.org/ — 社群維護的知識庫與開發文件 |
+
+### 新聞與部落格
+
+| 資源 | 說明 |
+|------|------|
+| **FreeBSD Journal** | https://freebsdfoundation.org/our-work/journal/ — 官方雙月刊（PDF 免費）|
+| **Phoronix FreeBSD Tag** | https://www.phoronix.com/linux/FreeBSD — 效能測試與新聞 |
+| **DistroWatch FreeBSD** | https://distrowatch.com/freebsd — 版本追蹤與評測 |
+| **Planet FreeBSD** | https://planet.freebsd.org/ — 開發者部落格彙整 |
+
+### 本機常用查詢
+
+```sh
+# 查任何指令、檔案、設定的手冊頁
+man <指令>          # 例如：man zfs、man pf、man rc.conf
+man -k <關鍵字>     # 搜尋手冊頁標題（apropos）
+
+# FreeBSD 特定章節
+man 5 rc.conf       # 設定檔格式（第 5 節 = 檔案格式）
+man 8 ifconfig      # 系統管理指令（第 8 節）
+man 4 iwm           # 裝置驅動程式（第 4 節）
+
+# 版本與系統資訊
+freebsd-version -ku       # kernel + userland 版本
+uname -a                  # 完整系統資訊
+pkg version -v            # 已安裝套件 vs repo 版本比較
+```
+
+### 主題式學習路徑
+
+```
+入門
+  └─ Handbook Ch.1–4（安裝、基礎、套件管理）
+  └─ Absolute FreeBSD Ch.1–8
+
+系統管理
+  └─ Handbook Ch.8 ZFS、Ch.12 網路、Ch.14 jail
+  └─ FreeBSD Mastery: Storage / Jails / Networking
+
+桌面使用（本機設定）
+  └─ Handbook Ch.6 Xorg
+  └─ FreeBSD Wiki: XFCE、LightDM、DRM/i915kms
+
+嵌入式開發（本機已設定）
+  └─ Arduino Reference: https://www.arduino.cc/reference/en/
+  └─ AVR-LibC Manual: https://www.nongnu.org/avr-libc/user-manual/
+  └─ Pico SDK Docs: https://www.raspberrypi.com/documentation/microcontrollers/
+  └─ Pico Examples: ~/pico/pico-examples/
+
+安全強化
+  └─ Handbook Ch.13 Security
+  └─ FreeBSD Security How-To: https://docs.freebsd.org/en/articles/security-hardening/
+
+核心開發
+  └─ Developer's Handbook
+  └─ Architecture Handbook
+  └─ BSDCan 錄影（kernel、networking、ZFS track）
+```
